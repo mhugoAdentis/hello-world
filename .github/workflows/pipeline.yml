@@ -367,7 +367,7 @@ jobs:
 
     runs-on: [self-hosted, Linux, X64, deployment]
 
-    environment: PROD
+    environment: PRD
 
     steps:
 
@@ -381,22 +381,22 @@ jobs:
         run: |
           docker pull $IMAGE_NAME:${{ github.sha }}
 
-      - name: Remove previous PROD deployment
+      - name: Remove previous PRD deployment
         run: |
-          if docker container inspect hello-web-prod >/dev/null 2>&1; then
-            docker rm -f hello-web-prod
+          if docker container inspect hello-web-prd >/dev/null 2>&1; then
+            docker rm -f hello-web-prd
           fi
 
-      - name: Deploy PROD
+      - name: Deploy PRD
         run: |
           docker run -d \
-            --name hello-web-prod \
+            --name hello-web-prd \
             --restart unless-stopped \
-            -e APP_ENV=PROD \
+            -e APP_ENV=PRD \
             -p 8084:80 \
             $IMAGE_NAME:${{ github.sha }}
 
-      - name: PROD - Health check
+      - name: PRD - Health check
         run: |
           curl --retry 10 \
             --retry-all-errors \
@@ -404,26 +404,26 @@ jobs:
             --max-time 5 \
             -fsS http://localhost:8084 | grep "Hello World"
 
-      - name: PROD - Application version test
+      - name: PRD - Application version test
         run: |
           curl -fsS http://localhost:8084 \
             | grep -F "Version 2.0"
 
-      - name: PROD - Container status test
+      - name: PRD - Container status test
         run: |
           STATUS=$(docker inspect \
-            --format='{{.State.Running}}' hello-web-prod)
+            --format='{{.State.Running}}' hello-web-prd)
 
           if [ "$STATUS" != "true" ]; then
-            echo "FAILED: PROD container is not running"
+            echo "FAILED: PRD container is not running"
             exit 1
           fi
 
-          echo "PASSED: PROD container is running"
+          echo "PASSED: PRD container is running"
 
-      - name: Show PROD logs on failure
+      - name: Show PRD logs on failure
         if: failure()
-        run: docker logs hello-web-prod || true
+        run: docker logs hello-web-prd || true
 
       - name: Production deployment successful
         run: |
