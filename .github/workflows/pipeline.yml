@@ -11,7 +11,18 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: hello-world-release
+  cancel-in-progress: false
+
+env:
+  IMAGE_NAME: mbhugo/hello-web
+
 jobs:
+
+  # ==========================================
+  # 01 - BUILD, TEST AND PUBLISH
+  # ==========================================
 
   build-test-publish:
 
@@ -45,12 +56,11 @@ jobs:
 
       - name: Show container logs on failure
         if: failure()
-        run: docker logs hello-web
+        run: docker logs hello-web || true
 
       - name: Stop and remove container
         if: always()
-        run: |
-          docker rm -f hello-web || true
+        run: docker rm -f hello-web || true
 
       - name: Login to Docker Hub
         uses: docker/login-action@v3
@@ -61,23 +71,30 @@ jobs:
       - name: Tag Docker image
         run: |
           docker tag hello-web:${{ github.sha }} \
-            mbhugo/hello-web:${{ github.sha }}
+            $IMAGE_NAME:${{ github.sha }}
 
           docker tag hello-web:${{ github.sha }} \
-            mbhugo/hello-web:latest
+            $IMAGE_NAME:latest
 
       - name: Publish Docker image
         run: |
-          docker push mbhugo/hello-web:${{ github.sha }}
-          docker push mbhugo/hello-web:latest
- 
-  deploy:
+          docker push $IMAGE_NAME:${{ github.sha }}
+          docker push $IMAGE_NAME:latest
 
-    name: Deploy Application
+
+  # ==========================================
+  # 02 - DEVELOPMENT ENVIRONMENT
+  # ==========================================
+
+  deploy-dev:
+
+    name: Deploy DEV
 
     needs: build-test-publish
 
     runs-on: [self-hosted, Linux, X64, deployment]
+
+    environment: DEV
 
     steps:
 
@@ -89,30 +106,329 @@ jobs:
 
       - name: Pull application image
         run: |
-          docker pull mbhugo/hello-web:${{ github.sha }}
+          docker pull $IMAGE_NAME:${{ github.sha }}
 
-      - name: Remove previous deployment
+      - name: Remove previous DEV deployment
         run: |
-          if docker container inspect hello-web-prod >/dev/null 2>&1; then
-            docker rm -f hello-web-prod
+          if docker container inspect hello-web-dev >/dev/null 2>&1; then
+            docker rm -f hello-web-dev
           fi
 
-      - name: Deploy application
+      - name: Deploy DEV
         run: |
           docker run -d \
-            --name hello-web-prod \
+            --name hello-web-dev \
             --restart unless-stopped \
-            -p 8082:80 \
-            mbhugo/hello-web:${{ github.sha }}
+            -e APP_ENV=DEV \
+            -p 8081:80 \
+            $IMAGE_NAME:${{ github.sha }}
 
-      - name: Validate deployment
+      - name: DEV - Smoke test
         run: |
           curl --retry 10 \
             --retry-all-errors \
             --retry-delay 2 \
             --max-time 5 \
-            -fsS http://localhost:8082 | grep "Hello World"
+            -fsS http://localhost:8081 | grep "Hello World"
 
-      - name: Show deployment logs on failure
+      - name: Show DEV logs on failure
+        if: failure()
+        run: docker logs hello-web-dev || true
+
+      - name: DEV deployment successful
+        run: echo "DEV deployment completed successfully."
+
+
+  # ==========================================
+  # 03 - USER ACCEPTANCE TESTING
+  # ==========================================
+
+  deploy-uat:
+
+    name: Deploy and Validate UAT
+
+    needs: deploy-dev
+
+    runs-on: [self-hosted, Linux, X64, deployment]
+
+    environment: UAT
+
+    steps:
+
+      - name: Login to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Pull application image
+        run: |
+          docker pull $IMAGE_NAME:${{ github.sha }}
+
+      - name: Remove previous UAT deployment
+        run: |
+          if docker container inspect hello-web-uat >/dev/null 2>&1; then
+            docker rm -f hello-web-uat
+          fi
+
+      - name: Deploy UAT
+        run: |
+          docker run -d \
+            --name hello-web-uat \
+            --restart unless-stopped \
+            -e APP_ENV=UAT \
+            -p 8082:80 \
+            $IMAGE_NAME:${{ github.sha }}
+
+      # --------------------------------------
+      # UAT ACCEPTANCE TESTS
+      # --------------------------------------
+
+      - name: UAT-001 - HTTP availability test
+        run: |
+          HTTP_STATUS=$(curl --retry 10 \
+            --retry-all-errors \
+            --retry-delay 2 \
+            --max-time 5 \
+            -fsS \
+            -o /dev/null \
+            -w "%{http_code}" \
+            http://localhost:8082)
+
+          if [ "$HTTP_STATUS" != "200" ]; then
+            echo "FAILED: Expected HTTP 200, got $HTTP_STATUS"
+            exit 1
+          fi
+
+          echo "PASSED: HTTP status is 200"
+
+      - name: UAT-002 - Main heading test
+        run: |
+          curl -fsS http://localhost:8082 \
+            | grep -F "<h1>Hello World!</h1>"
+
+          echo "PASSED: Main heading is correct"
+
+      - name: UAT-003 - Page title test
+        run: |
+          curl -fsS http://localhost:8082 \
+            | grep -F "<title>My First CI/CD Pipeline</title>"
+
+          echo "PASSED: Page title is correct"
+
+      - name: UAT-004 - Application version test
+        run: |
+          curl -fsS http://localhost:8082 \
+            | grep -F "Version 2.0"
+
+          echo "PASSED: Application version is correct"
+
+      - name: UAT-005 - Container status test
+        run: |
+          STATUS=$(docker inspect \
+            --format='{{.State.Running}}' hello-web-uat)
+
+          if [ "$STATUS" != "true" ]; then
+            echo "FAILED: UAT container is not running"
+            exit 1
+          fi
+
+          echo "PASSED: UAT container is running"
+
+      - name: UAT-006 - Secondary heading test
+        run: |
+          curl -fsS http://localhost:8082 \
+            | grep -F "<h2>My First CI/CD Pipeline</h2>"
+
+          echo "PASSED: Secondary heading is correct"
+
+      - name: UAT-007 - Footer content test
+        run: |
+          curl -fsS http://localhost:8082 \
+            | grep -F "Developed using GitHub Codespaces"
+
+          echo "PASSED: Footer content is correct"
+
+      - name: UAT-008 - CSS declaration test
+        run: |
+          curl -fsS http://localhost:8082 \
+            | grep -F "background-color: #0f172a;"
+
+          echo "PASSED: Background colour declaration is correct"
+
+      # --------------------------------------
+      # UAT QUALITY GATE
+      # --------------------------------------
+
+      - name: UAT validation successful
+        run: |
+          echo "========================================"
+          echo "ALL 8 UAT ACCEPTANCE TESTS PASSED"
+          echo "Release: ${{ github.sha }}"
+          echo "Application is eligible for STG"
+          echo "========================================"
+
+      - name: Show UAT logs on failure
+        if: failure()
+        run: |
+          echo "UAT VALIDATION FAILED"
+          echo "Promotion to STG and PROD is blocked"
+          docker logs hello-web-uat || true
+
+
+  # ==========================================
+  # 04 - STAGING ENVIRONMENT
+  # ==========================================
+
+  deploy-stg:
+
+    name: Deploy STG
+
+    needs: deploy-uat
+
+    runs-on: [self-hosted, Linux, X64, deployment]
+
+    environment: STG
+
+    steps:
+
+      - name: Login to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Pull validated application image
+        run: |
+          docker pull $IMAGE_NAME:${{ github.sha }}
+
+      - name: Remove previous STG deployment
+        run: |
+          if docker container inspect hello-web-stg >/dev/null 2>&1; then
+            docker rm -f hello-web-stg
+          fi
+
+      - name: Deploy STG
+        run: |
+          docker run -d \
+            --name hello-web-stg \
+            --restart unless-stopped \
+            -e APP_ENV=STG \
+            -p 8083:80 \
+            $IMAGE_NAME:${{ github.sha }}
+
+      - name: STG - Smoke test
+        run: |
+          curl --retry 10 \
+            --retry-all-errors \
+            --retry-delay 2 \
+            --max-time 5 \
+            -fsS http://localhost:8083 | grep "Hello World"
+
+      - name: STG - Application version test
+        run: |
+          curl -fsS http://localhost:8083 \
+            | grep -F "Version 2.0"
+
+      - name: STG - Container status test
+        run: |
+          STATUS=$(docker inspect \
+            --format='{{.State.Running}}' hello-web-stg)
+
+          if [ "$STATUS" != "true" ]; then
+            echo "FAILED: STG container is not running"
+            exit 1
+          fi
+
+          echo "PASSED: STG container is running"
+
+      - name: Show STG logs on failure
+        if: failure()
+        run: |
+          echo "STG VALIDATION FAILED"
+          echo "Promotion to PROD is blocked"
+          docker logs hello-web-stg || true
+
+      - name: STG deployment successful
+        run: |
+          echo "STG deployment completed successfully."
+          echo "Application is eligible for PROD."
+
+
+  # ==========================================
+  # 05 - PRODUCTION ENVIRONMENT
+  # ==========================================
+
+  deploy-prod:
+
+    name: Deploy PROD
+
+    needs: deploy-stg
+
+    runs-on: [self-hosted, Linux, X64, deployment]
+
+    environment: PROD
+
+    steps:
+
+      - name: Login to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Pull validated application image
+        run: |
+          docker pull $IMAGE_NAME:${{ github.sha }}
+
+      - name: Remove previous PROD deployment
+        run: |
+          if docker container inspect hello-web-prod >/dev/null 2>&1; then
+            docker rm -f hello-web-prod
+          fi
+
+      - name: Deploy PROD
+        run: |
+          docker run -d \
+            --name hello-web-prod \
+            --restart unless-stopped \
+            -e APP_ENV=PROD \
+            -p 8084:80 \
+            $IMAGE_NAME:${{ github.sha }}
+
+      - name: PROD - Health check
+        run: |
+          curl --retry 10 \
+            --retry-all-errors \
+            --retry-delay 2 \
+            --max-time 5 \
+            -fsS http://localhost:8084 | grep "Hello World"
+
+      - name: PROD - Application version test
+        run: |
+          curl -fsS http://localhost:8084 \
+            | grep -F "Version 2.0"
+
+      - name: PROD - Container status test
+        run: |
+          STATUS=$(docker inspect \
+            --format='{{.State.Running}}' hello-web-prod)
+
+          if [ "$STATUS" != "true" ]; then
+            echo "FAILED: PROD container is not running"
+            exit 1
+          fi
+
+          echo "PASSED: PROD container is running"
+
+      - name: Show PROD logs on failure
         if: failure()
         run: docker logs hello-web-prod || true
+
+      - name: Production deployment successful
+        run: |
+          echo "========================================"
+          echo "PRODUCTION DEPLOYMENT SUCCESSFUL"
+          echo "Release: ${{ github.sha }}"
+          echo "All previous environment gates passed"
+          echo "========================================"
