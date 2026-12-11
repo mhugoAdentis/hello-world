@@ -1,0 +1,28 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: postgres-hr
+    restart: unless-stopped
+
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+
+    networks:
+      - hr-network
+
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d hr_dev"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+volumes:
+  postgres-data:
+    external: true
+    name: postgres-data
+
+networks:
+  hr-network:
+    external: true
+    name: hr-network
