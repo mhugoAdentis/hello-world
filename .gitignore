@@ -1,0 +1,9 @@
+.env
+.env.*
+!.env.example
+*.dump
+*.tar.gz
+*.log
+db-backups/
+__pycache__/
+.venv/
