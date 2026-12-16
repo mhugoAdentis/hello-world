@@ -11,7 +11,19 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 cd "$ROOT_DIR"
 
-DATABASE="hr_dev"
+DATABASE="${1:-hr_dev}"
+
+# Validate target database
+case "$DATABASE" in
+    hr_dev|hr_migration_test)
+        ;;
+    *)
+        echo "ERROR: Invalid target database: $DATABASE"
+        echo "Allowed databases: hr_dev, hr_migration_test"
+        exit 1
+        ;;
+esac
+
 DB_USER="postgres"
 TEST_DIR="$ROOT_DIR/database/tests"
 
