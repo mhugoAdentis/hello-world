@@ -36,13 +36,13 @@ fail() {
 
 if [[ $# -ne 2 ]]; then
     echo "Usage: $0 <database> <command>"
-    echo "Allowed database: hr_migration_test"
-    echo "Allowed commands: info, validate, migrate"
+    echo "Allowed databases: hr_dev, hr_migration_test"
+    echo "Allowed commands: info, validate, migrate, baseline"
     exit 1
 fi
 
 case "$DATABASE" in
-    hr_migration_test)
+    hr_dev|hr_migration_test)
         ;;
     *)
         fail "Database not allowed: $DATABASE"
@@ -50,12 +50,16 @@ case "$DATABASE" in
 esac
 
 case "$COMMAND" in
-    info|validate|migrate)
+    info|validate|migrate|baseline)
         ;;
     *)
         fail "Command not allowed: $COMMAND"
         ;;
 esac
+
+if [[ "$COMMAND" == "baseline" && "$DATABASE" != "hr_dev" ]]; then
+    fail "Baseline is only allowed for hr_dev"
+fi
 
 # ==========================================
 # INFRASTRUCTURE VALIDATION
@@ -96,6 +100,24 @@ export FLYWAY_PASSWORD
 
 export FLYWAY_URL="jdbc:postgresql://${DB_HOST}:${DB_PORT}/${DATABASE}"
 
+FLYWAY_ARGS=()
+
+if [[ "$COMMAND" == "baseline" ]]; then
+
+    FLYWAY_ARGS+=("-baselineVersion=6")
+    FLYWAY_ARGS+=("-baselineDescription=Existing HR Database V6")
+
+    log "WARNING: Baselining existing database"
+    log "Target database: $DATABASE"
+    log "Baseline version: 6"
+
+    read -r -p "Type BASELINE to confirm: " CONFIRMATION
+
+    [[ "$CONFIRMATION" == "BASELINE" ]] \
+        || fail "Baseline operation cancelled"
+
+fi
+
 # ==========================================
 # EXECUTE FLYWAY
 # ==========================================
@@ -120,6 +142,7 @@ if docker run --rm \
     -e FLYWAY_PASSWORD \
     "$FLYWAY_IMAGE" \
     -configFiles=/flyway/conf/flyway.conf \
+    "${FLYWAY_ARGS[@]}" \
     "$COMMAND"
 then
     END_TIME=$(date +%s)
