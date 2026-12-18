@@ -40,6 +40,7 @@ TEST_FILES=(
     "04_test_hr_audit.sql"
     "05_test_hr_security.sql"
     "06_test_hr_runtime_security.sql"
+    "07_test_hr_indexes.sql"
 )
 
 log() {
